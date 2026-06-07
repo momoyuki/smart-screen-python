@@ -295,13 +295,11 @@ def _run_loop(cfg: dict, stop_event: threading.Event):
     interval   = cfg["interval"]
     try:
         # Display may briefly disconnect while writing theme to flash — retry
-        dev = None
         while not stop_event.is_set():
             try:
                 dev = open_device()
                 break
             except Exception:
-                attempt += 1
                 stop_event.wait(2)
         if dev is None:
             return
@@ -335,24 +333,6 @@ def _run_loop(cfg: dict, stop_event: threading.Event):
             m = collector.collect()
 
             ok = send(dev, build_time_packet(brightness))
-            ok = ok and send(dev, build_metrics_packet(
-                cpu_temp_c        = m["cpu_temp_c"],
-                cpu_mhz           = m["cpu_mhz"],
-                cpu_pct           = m["cpu_pct"],
-                cpu_fan_rpm       = m["cpu_fan_rpm"],
-                gpu_temp_c        = m["gpu_temp_c"],
-                gpu_mhz           = m["gpu_mhz"],
-                gpu_pct           = m["gpu_pct"],
-                gpu_mem_clock_mhz = m["gpu_mem_clock_mhz"],
-                gpu_mem_usage_mb  = m["gpu_mem_usage_mb"],
-                ram_used_mb       = m["ram_used_mb"],
-                ram_usage_pct     = m["ram_usage_pct"],
-                disk_total_gb     = m["disk_total_gb"],
-                disk_usage_pct    = m["disk_usage_pct"],
-                net_upload_kbps   = m["net_upload_kbps"],
-                net_download_kbps = m["net_download_kbps"],
-                sound_volume_pct  = m["sound_volume_pct"],
-            ))
             ok = ok and send(dev, build_metrics_packet(
                 cpu_temp_c        = m["cpu_temp_c"],
                 cpu_mhz           = m["cpu_mhz"],
@@ -406,7 +386,11 @@ def main():
     if args.brightness is not None:
         cfg["brightness"] = args.brightness
 
-    subprocess.run(["taskkill", "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
+    # Safely locate taskkill.exe to prevent path hijacking
+    system_root = os.environ.get("SystemRoot", "C:\\Windows")
+    taskkill_path = os.path.join(system_root, "System32", "taskkill.exe")
+    
+    subprocess.run([taskkill_path, "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
                    capture_output=True)
 
     stop_event = threading.Event()
@@ -427,7 +411,11 @@ def main():
             icon.stop()
 
         def on_edit_config(icon, item):
-            subprocess.Popen(["notepad.exe", _config_path()])
+            # Using os.startfile is safer and uses Windows shell association
+            try:
+                os.startfile(_config_path())
+            except Exception:
+                pass
 
         tray = pystray.Icon(
             "DisplayMonitor",
