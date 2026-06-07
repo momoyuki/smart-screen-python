@@ -24,8 +24,11 @@ PKT_COMPACT = bytes.fromhex(
 
 
 def kill_smartmonitor():
+    import os
+    system_root = os.environ.get("SystemRoot", "C:\\Windows")
+    taskkill_path = os.path.join(system_root, "System32", "taskkill.exe")
     result = subprocess.run(
-        ["taskkill", "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
+        [taskkill_path, "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
         capture_output=True, text=True
     )
     if "SUCCESS" in result.stdout:

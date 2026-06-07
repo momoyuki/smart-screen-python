@@ -124,6 +124,17 @@ def _build_block_0(filename: str, filesize: int) -> bytes:
     payload = bytearray(128)
     name = filename.encode()
     size = str(filesize).encode()
+    
+    # Ensure name and size together don't overflow the 128-byte limit
+    # Suffix + null byte + size fits in standard allocations
+    max_name_len = 128 - len(size) - 2
+    if len(name) > max_name_len:
+        # Securely truncate filename while preserving extension
+        base, ext = os.path.splitext(filename)
+        ext_bytes = ext.encode()
+        base_len = max_name_len - len(ext_bytes)
+        name = base[:base_len].encode() + ext_bytes
+        
     payload[:len(name)] = name
     payload[len(name)] = 0
     payload[len(name) + 1:len(name) + 1 + len(size)] = size
@@ -269,9 +280,12 @@ def main():
         print("ERROR: file not found: %s" % img_path)
         sys.exit(1)
 
-    subprocess.run(["taskkill", "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
+    system_root = os.environ.get("SystemRoot", "C:\\Windows")
+    taskkill_path = os.path.join(system_root, "System32", "taskkill.exe")
+
+    subprocess.run([taskkill_path, "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
                    capture_output=True)
-    subprocess.run(["taskkill", "/F", "/IM", "DisplayMonitor.exe"],
+    subprocess.run([taskkill_path, "/F", "/IM", "DisplayMonitor.exe"],
                    capture_output=True)
 
     print("Opening display...")

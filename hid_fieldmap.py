@@ -23,7 +23,10 @@ ZERO = 0
 
 
 def kill_smartmonitor():
-    subprocess.run(["taskkill", "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
+    import os
+    system_root = os.environ.get("SystemRoot", "C:\\Windows")
+    taskkill_path = os.path.join(system_root, "System32", "taskkill.exe")
+    subprocess.run([taskkill_path, "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
                    capture_output=True)
 
 
