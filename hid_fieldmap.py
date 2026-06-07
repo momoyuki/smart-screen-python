@@ -92,15 +92,16 @@ def build_header_pkt(field_slot: str, value: int) -> bytes:
     """Sweep header fields: 'cpu' = byte4, 'mhz' = bytes6-7, 'disk' = byte10, 'unk' = bytes12-13."""
     pkt = bytearray(64)
     pkt[0] = 0x02; pkt[1] = 0x14; pkt[2] = 0x01; pkt[3] = 0x00
-    v = max(0, min(value, 0xFFFF))
-    pkt[4]  = v if field_slot == "cpu" else 0
+    v16 = max(0, min(value, 0xFFFF))
+    v8  = max(0, min(value, 0xFF))   # single-byte fields cap at 255
+    pkt[4]  = v8 if field_slot == "cpu" else 0
     pkt[5] = 0x02
-    mhz = v if field_slot == "mhz" else 0
+    mhz = v16 if field_slot == "mhz" else 0
     pkt[6] = (mhz >> 8) & 0xFF; pkt[7] = mhz & 0xFF
     pkt[8] = 0x03; pkt[9] = 0x00
-    pkt[10] = v if field_slot == "disk" else 0
+    pkt[10] = v8 if field_slot == "disk" else 0
     pkt[11] = 0x04
-    unk = v if field_slot == "unk" else 0
+    unk = v16 if field_slot == "unk" else 0
     pkt[12] = (unk >> 8) & 0xFF; pkt[13] = unk & 0xFF
     # Zero all tagged fields
     for i, fid in enumerate(range(0x05, 0x15)):
@@ -161,16 +162,17 @@ def sweep_tagged(dev, start_fid=0x05):
 
 
 def sweep_header(dev):
+    # (slot, description, actual_marker_shown)
     slots = [
-        ("cpu",  "byte[4] — cpu_usage or something else?"),
-        ("mhz",  "bytes[6-7] — cpu_mhz confirmed, just verifying"),
-        ("disk", "byte[10] — disk MB/s confirmed, just verifying"),
-        ("unk",  "bytes[12-13] — unknown header field"),
+        ("cpu",  "byte[4] uint8 — look for 255",  255),
+        ("mhz",  "bytes[6-7] uint16 — look for 9999", MARKER),
+        ("disk", "byte[10] uint8 — look for 255", 255),
+        ("unk",  "bytes[12-13] uint16 — look for 9999", MARKER),
     ]
     print("\n=== HEADER FIELD SWEEP (0x02 packet header bytes) ===")
-    print("Each step sets one header region to %d, all tagged fields = 0.\n" % MARKER)
-    for slot, desc in slots:
-        label = "%s (%s)" % (slot, desc)
+    print("Each step sets one header region to its max marker, all tagged fields = 0.\n")
+    for slot, desc, shown in slots:
+        label = "header[%s] (%s)" % (slot, desc)
         m = build_header_pkt(slot, MARKER)
         c = build_compact_pkt(0xFF, 0)
         hold_field(dev, m, c, label, HOLD_SECS)

@@ -136,41 +136,39 @@ network download   → "Current DL rate"
 sound volume       → "Sound Volume"
 ```
 
-### Hypothesis: field IDs 0x01–0x14 map to the list above in order
+### Header byte mapping — CONFIRMED by sweep
 
-Packet 0x02 header has separator bytes `0x02`, `0x03`, `0x04` at positions 5, 8, 11.
-These are likely inline field IDs for fields 2, 3, 4, with the value immediately following.
-Field 0x01 (cpu temperature) might be at bytes 2–3 (`0x01 0x00` = 1?), uncertain.
-
-| Header region | Bytes | Value at capture | Hypothesis |
-|---|---|---|---|
-| byte 2–3 | `01 00` | — | field 0x01 = cpu temperature? |
-| byte 4 | `35` = 53 | CPU % confirmed | field 0x02 = cpu usage |
-| byte 5 = `0x02` | separator | — | field ID marker |
-| bytes 6–7 | `0f2b` = 3883 | CPU MHz confirmed | field 0x03? or field 0x02 value cont.? |
-
-This is still ambiguous — systematic field sweep needed to confirm.
+| Bytes | Value at capture | Field |
+|---|---|---|
+| byte[4] | 53 | **CPU Temperature °C** ✓ |
+| byte[5] | 0x02 | separator/field ID marker |
+| bytes[6-7] | 3883 | **CPU Clock MHz** ✓ (big-endian uint16) |
+| byte[8] | 0x03 | separator |
+| byte[9] | 0x00 | padding |
+| byte[10] | 9 | **CPU Usage %** ✓ |
+| byte[11] | 0x04 | separator |
+| bytes[12-13] | 0x0000 | **CPU Fan RPM** ✓ (uint16, was 0 — fan speed unread) |
 
 ### Tagged section hypothesis (starting byte 14, field IDs 0x05–0x14)
 
 | Field ID | Exe sequence | Value at capture | Guess |
 | --- | --- | --- | --- |
-| 0x05 | gpu usage | 41 | GPU % ✓ |
-| 0x06 | gpu memory clock | 800 | GPU mem clock? (800 MHz for mobile) |
-| 0x07 | gpu memory usage | 16 | GPU VRAM used MB? (seems low) |
-| 0x08 | gpu temperature | 2681 | Unclear — 2681 MHz? or different unit |
-| 0x09 | disk temperature | 0 | 0 if unreadable |
-| 0x0a | disk total | 15703 | Doesn't fit "disk total" — likely RAM used MB |
-| 0x0b | disk used | 16359 | Doesn't fit — likely RAM total MB |
-| 0x0c | disk available | 48 | Disk temp 48°C? |
-| 0x0d | disk usage | 37 | Upload KB/s? or disk usage % |
-| 0x0e | cpu clock | 951 | GPU mem clock 951 MHz? |
-| 0x0f | ram used | 851 | GPU mem used MB? |
-| 0x10 | ram available | 100 | Sound volume 100%? |
-| 0x11 | ram usage | 89 | CPU temp 89°C ✓ |
-| 0x12 | network upload | 0 | Unknown |
-| 0x13 | network download | 0 | Unknown |
-| 0x14 | sound volume | 66 | Disk usage %? |
+| 0x05 | gpu usage | 41 | **GPU Temperature °C ✓ (confirmed by sweep)** |
+| 0x06 | gpu memory clock | 800 | **GPU Clock MHz ✓ (confirmed by sweep)** |
+| 0x07 | gpu memory usage | 16 | **GPU Usage % ✓ (confirmed by sweep)** |
+| 0x08 | gpu temperature | 2681 | **GPU Memory Clock MHz ✓ (confirmed by sweep)** |
+| 0x09 | disk temperature | 0 | **GPU Memory Usage MB ✓ (confirmed by sweep)** |
+| 0x0a | disk total | 15703 | **RAM Used MB ✓ (confirmed by sweep)** |
+| 0x0b | disk used | 16359 | Not displayed in Anime theme |
+| 0x0c | disk available | 48 | **RAM Usage % ✓ (confirmed by sweep)** |
+| 0x0d | disk usage | 37 | Not displayed in Anime theme |
+| 0x0e | cpu clock | 951 | **Disk Total GB ✓ (confirmed by sweep)** |
+| 0x0f | ram used | 851 | Not displayed in Anime theme |
+| 0x10 | ram available | 100 | Not displayed in Anime theme |
+| 0x11 | ram usage | 89 | **Disk Usage % ✓ (confirmed by sweep)** |
+| 0x12 | network upload | 0 | **Network Upload KB/s ✓ (confirmed by sweep)** |
+| 0x13 | network download | 0 | **Network Download KB/s ✓ (confirmed by sweep)** |
+| 0x14 | sound volume | 66 | **Sound Volume % ✓ (confirmed by sweep)** |
 
 **Note:** sequence-to-field-ID mapping is NOT confirmed. The exe memory order may not equal packet field ID order. Use `hid_fieldmap.py` to confirm each ID by setting only that field to 999 while all others = 0.
 
