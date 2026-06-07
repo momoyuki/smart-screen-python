@@ -110,15 +110,10 @@ def build_metrics_packet(
 # ── Metric collection ──────────────────────────────────────────────────────────
 
 def _get_sound_volume() -> int:
-    """Return system master volume 0-100. Falls back to 0 if unavailable."""
+    """Return system master volume 0-100. Requires pycaw (pip install pycaw)."""
     try:
-        from ctypes import cast, POINTER
-        from comtypes import CLSCTX_ALL
-        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
-        devices = AudioUtilities.GetSpeakers()
-        interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        volume = cast(interface, POINTER(IAudioEndpointVolume))
-        return int(volume.GetMasterVolumeLevelScalar() * 100)
+        from pycaw.pycaw import AudioUtilities
+        return int(AudioUtilities.GetSpeakers().EndpointVolume.GetMasterVolumeLevelScalar() * 100)
     except Exception:
         return 0
 
