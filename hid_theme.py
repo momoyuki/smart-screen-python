@@ -57,7 +57,7 @@ def _open_device() -> hid.device:
         raise RuntimeError("Display not found (VID=%04X PID=%04X)." % (VID, PID))
     d = hid.device()
     d.open(VID, PID)
-    d.set_nonblocking(0)   # blocking mode for YModem handshake
+    d.set_nonblocking(1)   # non-blocking; _read_response polls manually
     return d
 
 
@@ -83,22 +83,29 @@ def _send_stream(dev: hid.device, stream: bytes) -> None:
         _write(dev, chunk)
 
 
+def _drain(dev: hid.device) -> None:
+    """Discard any pending IN reports (clear stale state)."""
+    for _ in range(32):
+        if not dev.read(64):
+            break
+
 def _read_response(dev: hid.device, timeout: float = POLL_TIMEOUT) -> bytes:
-    """Read one 64-byte IN report. Raises RuntimeError on timeout."""
+    """Poll for one 64-byte IN report. Raises RuntimeError on timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        r = dev.read(64, timeout_ms=int(timeout * 1000))
+        r = dev.read(64)
         if r:
             return bytes(r)
+        time.sleep(0.005)
     raise RuntimeError("Timeout waiting for device response.")
 
 
 def _wait_ack_c(dev: hid.device) -> None:
-    """Wait for device to send ACK+C (0x06 0x43) meaning block received OK."""
+    """Wait for ACK (0x06), optionally followed by 'C' (0x43). Device drops 'C' on last block."""
     r = _read_response(dev)
-    if r[0] == ACK and r[1] == CRC_C:
+    if r[0] == ACK:
         return
-    raise RuntimeError("Expected ACK+C, got: %s" % r[:4].hex())
+    raise RuntimeError("Expected ACK, got: %s" % r[:4].hex())
 
 
 def _wait_nak(dev: hid.device) -> None:
@@ -139,6 +146,34 @@ def _build_null_block() -> bytes:
     return bytes([SOH, 0x00, 0xFF]) + payload + bytes([crc >> 8, crc & 0xFF])
 
 
+def _abort_ymodem(dev: hid.device) -> None:
+    """Recover from any in-progress YModem transfer before starting a new one.
+
+    Two scenarios handled:
+    - Display waiting for EOT (crashed after last data block): send EOT sequence.
+    - Display waiting for data (crashed mid-transfer): send CAN to abort.
+    """
+    # Try EOT sequence first (covers "crashed after last block" case)
+    _send_cmd(dev, bytes([EOT]))
+    time.sleep(0.3)
+    r = dev.read(64)
+    if r and r[0] == NAK:
+        _send_cmd(dev, bytes([EOT]))
+        time.sleep(0.3)
+        r = dev.read(64)
+        if r and r[0] == ACK:
+            _send_stream(dev, _build_null_block())
+            time.sleep(0.5)
+
+    # Then CAN sequence (covers mid-transfer crash)
+    pkt = bytearray(64)
+    for i in range(8):
+        pkt[i] = CAN
+    _write(dev, bytes(pkt))
+    time.sleep(0.5)
+    _drain(dev)
+
+
 def upload_theme(dev: hid.device, img_dat_path: str) -> None:
     data = open(img_dat_path, "rb").read()
     filename = os.path.basename(img_dat_path)
@@ -147,16 +182,29 @@ def upload_theme(dev: hid.device, img_dat_path: str) -> None:
 
     print("File: %s  (%d bytes, %d blocks)" % (filename, filesize, total_blocks))
 
+    # 0. Cancel any in-progress YModem (display may be stuck from a previous run)
+    _abort_ymodem(dev)
+
     # 1. Reset command
     print("Sending reset...", end=" ", flush=True)
     _send_cmd(dev, b"\x01reset\x00")
-    time.sleep(0.5)
+    time.sleep(1.0)
+    _drain(dev)
     print("OK")
 
-    # 2. YModem mode command
+    # 2. YModem mode command — retry up to 3x in case display needs extra time
     print("Entering YModem mode...", end=" ", flush=True)
-    _send_cmd(dev, b"ymodem\x00")
-    _wait_ack_c(dev)
+    for attempt in range(3):
+        _drain(dev)
+        _send_cmd(dev, b"ymodem\x00")
+        try:
+            _wait_ack_c(dev)
+            break
+        except RuntimeError:
+            if attempt == 2:
+                raise
+            print("retry...", end=" ", flush=True)
+            time.sleep(1.0)
     print("device ready (ACK+C)")
 
     # 3. Block 0 — file header
@@ -207,6 +255,8 @@ def upload_theme(dev: hid.device, img_dat_path: str) -> None:
 
     elapsed = time.monotonic() - t_start
     print("\nDone in %.1f seconds (%.1f KB/s avg)" % (elapsed, filesize / elapsed / 1024))
+    print("\nDisplay will reboot to apply the theme.")
+    print("If metrics stop: unplug and replug the USB display, then restart hid_live.py.")
 
 
 def main():

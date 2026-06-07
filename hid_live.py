@@ -36,6 +36,7 @@ import argparse
 import threading
 import wmi
 import pynvml
+import pythoncom
 
 VID = 0x0483
 PID = 0x0065
@@ -288,11 +289,23 @@ def _build_tray_image():
 # ── HID worker loop ────────────────────────────────────────────────────────────
 
 def _run_loop(cfg: dict, stop_event: threading.Event):
+    pythoncom.CoInitialize()
     dev = None
     brightness = cfg["brightness"]
     interval   = cfg["interval"]
     try:
-        dev = open_device()
+        # Display may briefly disconnect while writing theme to flash — retry
+        dev = None
+        while not stop_event.is_set():
+            try:
+                dev = open_device()
+                break
+            except Exception:
+                attempt += 1
+                stop_event.wait(2)
+        if dev is None:
+            return
+
         collector = MetricsCollector(disk_path=cfg["disk_path"],
                                      gpu_index=cfg["gpu_index"])
 
@@ -301,6 +314,24 @@ def _run_loop(cfg: dict, stop_event: threading.Event):
             m = collector.collect()
 
             ok = send(dev, build_time_packet(brightness))
+            ok = ok and send(dev, build_metrics_packet(
+                cpu_temp_c        = m["cpu_temp_c"],
+                cpu_mhz           = m["cpu_mhz"],
+                cpu_pct           = m["cpu_pct"],
+                cpu_fan_rpm       = m["cpu_fan_rpm"],
+                gpu_temp_c        = m["gpu_temp_c"],
+                gpu_mhz           = m["gpu_mhz"],
+                gpu_pct           = m["gpu_pct"],
+                gpu_mem_clock_mhz = m["gpu_mem_clock_mhz"],
+                gpu_mem_usage_mb  = m["gpu_mem_usage_mb"],
+                ram_used_mb       = m["ram_used_mb"],
+                ram_usage_pct     = m["ram_usage_pct"],
+                disk_total_gb     = m["disk_total_gb"],
+                disk_usage_pct    = m["disk_usage_pct"],
+                net_upload_kbps   = m["net_upload_kbps"],
+                net_download_kbps = m["net_download_kbps"],
+                sound_volume_pct  = m["sound_volume_pct"],
+            ))
             ok = ok and send(dev, build_metrics_packet(
                 cpu_temp_c        = m["cpu_temp_c"],
                 cpu_mhz           = m["cpu_mhz"],
@@ -334,11 +365,12 @@ def _run_loop(cfg: dict, stop_event: threading.Event):
             elapsed = time.monotonic() - t_start
             stop_event.wait(max(0, interval - elapsed))
 
-    except Exception:
-        pass
+    except Exception as e:
+        print("\n[worker error] %s: %s" % (type(e).__name__, e))
     finally:
         if dev:
             dev.close()
+        pythoncom.CoUninitialize()
 
 
 # ── Entry point ────────────────────────────────────────────────────────────────
