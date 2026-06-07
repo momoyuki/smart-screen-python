@@ -38,16 +38,15 @@ def kill_smartmonitor():
 def build_time_packet(brightness=47):
     now = time.localtime()
     pkt = bytearray(64)
-    pkt[0] = 0x03
-    pkt[1] = 0x01
-    pkt[2] = 0x15
-    pkt[3] = 0x1a
-    pkt[4] = now.tm_mon
-    pkt[5] = now.tm_mday
-    pkt[6] = 0x09
-    pkt[7] = 0x0a
-    pkt[8] = now.tm_sec
-    pkt[9] = now.tm_min
+    pkt[0]  = 0x03; pkt[1] = 0x01
+    pkt[2]  = 0x15
+    pkt[3]  = now.tm_year - 2000
+    pkt[4]  = now.tm_mon
+    pkt[5]  = now.tm_mday
+    pkt[6]  = now.tm_hour
+    pkt[7]  = now.tm_min
+    pkt[8]  = now.tm_sec
+    pkt[9]  = 0
     pkt[10] = brightness & 0xFF
     return bytes(pkt)
 

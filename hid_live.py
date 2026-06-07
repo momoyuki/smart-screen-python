@@ -41,10 +41,15 @@ INTERVAL = 1.0
 def build_time_packet(brightness: int) -> bytes:
     now = time.localtime()
     pkt = bytearray(64)
-    pkt[0] = 0x03; pkt[1] = 0x01; pkt[2] = 0x15; pkt[3] = 0x1a
-    pkt[4] = now.tm_mon;  pkt[5] = now.tm_mday
-    pkt[6] = 0x09;        pkt[7] = 0x0a
-    pkt[8] = now.tm_sec;  pkt[9] = now.tm_min
+    pkt[0]  = 0x03; pkt[1] = 0x01
+    pkt[2]  = 0x15                   # fixed byte from capture (purpose unknown)
+    pkt[3]  = now.tm_year - 2000     # year within century (e.g. 26 for 2026)
+    pkt[4]  = now.tm_mon             # month
+    pkt[5]  = now.tm_mday            # day
+    pkt[6]  = now.tm_hour            # hour
+    pkt[7]  = now.tm_min             # minute
+    pkt[8]  = now.tm_sec             # second
+    pkt[9]  = 0
     pkt[10] = brightness & 0xFF
     return bytes(pkt)
 
