@@ -108,13 +108,21 @@ def build_metrics_packet(
 
 # ── Metric collection ──────────────────────────────────────────────────────────
 
-def _get_sound_volume() -> int:
-    """Return system master volume 0-100. Requires pycaw (pip install pycaw)."""
+def _make_volume_reader():
+    """Return a callable that reads master volume, or None if unavailable."""
     try:
         from pycaw.pycaw import AudioUtilities
-        return int(AudioUtilities.GetSpeakers().EndpointVolume.GetMasterVolumeLevelScalar() * 100)
+        _endpoint = AudioUtilities.GetSpeakers().EndpointVolume
+        def _read():
+            try:
+                return int(_endpoint.GetMasterVolumeLevelScalar() * 100)
+            except Exception:
+                return 0
+        return _read
     except Exception:
-        return 0
+        return lambda: 0
+
+_volume_reader = _make_volume_reader()
 
 
 class MetricsCollector:
@@ -163,7 +171,7 @@ class MetricsCollector:
             "disk_usage_pct":   disk_usage_pct,
             "net_upload_kbps":  min(upload_kbps, 0xFFFF),
             "net_download_kbps":min(download_kbps, 0xFFFF),
-            "sound_volume_pct": _get_sound_volume(),
+            "sound_volume_pct": _volume_reader(),
         }
 
 
