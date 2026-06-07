@@ -156,6 +156,12 @@ class MetricsCollector:
         self._prev_time = time.monotonic()
         self._wmi = wmi.WMI()
         self._gpu = _init_gpu()
+        # Physical disk total (constant — cache at startup)
+        try:
+            disks = self._wmi.Win32_DiskDrive()
+            self._disk_total_gb = max(int(d.Size) // (1024**3) for d in disks if d.Size)
+        except Exception:
+            self._disk_total_gb = int(psutil.disk_usage(self._disk_path).total // (1024**3))
 
     def _gpu_metrics(self) -> dict:
         if self._gpu is None:
@@ -188,7 +194,7 @@ class MetricsCollector:
         ram_usage_pct = int(mem.percent)
 
         disk = psutil.disk_usage(self._disk_path)
-        disk_total_gb  = int(disk.total // (1024 ** 3))
+        disk_total_gb  = self._disk_total_gb
         disk_usage_pct = int(disk.percent)
 
         net = psutil.net_io_counters()
