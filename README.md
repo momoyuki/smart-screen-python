@@ -61,13 +61,54 @@ To exit: right-click the tray icon → **Quit**. Or press `Ctrl+C` if running in
 
 The spec file already includes `hidapi.dll` bundling and `--noconsole`. No extra flags needed.
 
+## Theme Switching
+
+The display stores one active theme uploaded via YModem over USB HID (~29 seconds per theme).
+
+### Step 1 — Collect theme files (one-time per theme)
+
+Switch to the desired theme in the original SmartMonitor software, then copy the generated file:
+
+```powershell
+copy "C:\SmartMonitorV4\img.dat" themes\Anime.dat
+copy "C:\SmartMonitorV4\img.dat" themes\ROG.dat
+# repeat for each theme
+```
+
+### Step 2 — Upload a theme
+
+```powershell
+# Stop hid_live.py first (tray → Quit), then:
+.venv\Scripts\python hid_theme.py themes\Anime.dat
+# Takes ~29 seconds. Display reboots after upload.
+# Unplug and replug USB, then start hid_live.py again.
+```
+
+### Config file
+
+Settings are stored in `config.json` (created automatically on first run):
+
+```json
+{
+  "brightness": 47,
+  "interval": 1.0,
+  "disk_path": "C:\\",
+  "gpu_index": 0
+}
+```
+
+Right-click the tray icon → **Edit Config** to open it in Notepad. Restart the program to apply changes.
+
 ## Files
 
 | File | Purpose |
 |---|---|
 | `hid_live.py` | Main program — live metrics → display |
+| `hid_theme.py` | Theme uploader — sends img.dat via YModem |
 | `hid_test.py` | Diagnostic: sends captured packets, runs sweep test |
 | `hid_fieldmap.py` | Protocol research tool — maps field IDs interactively |
+| `config.json` | User settings (brightness, interval, disk, GPU index) |
+| `themes/` | Folder for collected img.dat theme files |
 | `DisplayMonitor.spec` | PyInstaller build spec |
 | `hidapi.dll` | HID runtime (copied from original software) |
 | `DEV-LOG.md` | Protocol reverse-engineering notes |
