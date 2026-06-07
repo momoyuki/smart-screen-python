@@ -68,16 +68,18 @@ byte 2+: tagged fields — (field_id, value_hi, value_lo) × 12
 ```
 byte 0:  0x03
 byte 1:  0x01
-byte 2:  0x15
-byte 3:  0x1a
+byte 2:  0x15          (fixed — purpose unknown)
+byte 3:  year - 2000   (e.g. 26 for 2026)
 byte 4:  month
 byte 5:  day
-byte 6:  0x09
-byte 7:  0x0a
+byte 6:  hour
+byte 7:  minute
 byte 8:  second
-byte 9:  minute
+byte 9:  0x00
 byte 10: brightness (0–100)
 ```
+Note: original capture showed bytes[6-7] = 0x09, 0x0a (09:10) — these were the actual
+time values at capture, not fixed constants. Bug was fixed in hid_live.py 2026-06-07.
 
 ### Python env
 - `.venv/` in project root
