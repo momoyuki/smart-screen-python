@@ -160,6 +160,68 @@ Dependencies: `hidapi` (pip package), `hidapi.dll` in the same directory as the 
 
 ---
 
+---
+
+## Theme Upload Protocol (from 003.pcapng reverse-engineering)
+
+Theme switching uploads a full `img.dat` file to the display via YModem-1K over USB HID.
+
+### Display properties (from img.dat header)
+- Resolution: **320 × 480** px (img.dat bytes [72-73] = 0x0140=320, [74-75] = 0x01E0=480, little-endian)
+- img.dat file size: **945376 bytes** (~923 KB)
+
+### img.dat structure (partial decode)
+| Offset | Content |
+|--------|---------|
+| 0 | `0x96` — version/type byte |
+| 1–63 | zeros |
+| 64 | `0x81` — UI layout section start |
+| 72–73 | display width: `0x40 0x01` = 320 (uint16 LE) |
+| 74–75 | display height: `0xE0 0x01` = 480 (uint16 LE) |
+| 0x400 | UI widget definitions (positions, colors, sizes) |
+| ~0x1000+ | raw pixel data (background image, RGB565 or similar) |
+
+The `.ui` files in each `theme_X/` folder are the editable theme configs; the original software compiles them into `img.dat` when a theme is activated. `C:\SmartMonitorV4\img.dat` always holds the currently-active compiled theme.
+
+### Theme upload sequence
+
+```python
+# 1. Send reset command
+pkt = b'\x01' + b'reset\x00' + b'\x00' * 57   # 64 bytes
+dev.write(b'\x00' + pkt)
+time.sleep(0.5)
+
+# 2. Enter YModem receive mode
+pkt = b'ymodem\x00' + b'\x00' * 57
+dev.write(b'\x00' + pkt)
+# device responds: 06 43 00... (ACK + 'C', indicates CRC mode)
+
+# 3. Standard YModem-1K file transfer
+#    Block 0: SOH+0x00+0xFF + "img.dat\0" + "<filesize>\0" + pad(128) + CRC16
+#    Data:    STX + block_num + ~block_num + 1024 bytes + CRC16  (repeated)
+#    EOT sequence: send EOT, wait NAK, send EOT again, wait ACK+C
+#    Null block: SOH+0x00+0xFF + 128 zeros + CRC16, wait ACK
+
+# device ACK per block: 06 43 (64-byte HID IN report, rest zeros)
+```
+
+`hid_theme.py` implements this. See its docstring for usage.
+
+### Preparing theme files
+
+```
+# Switch to desired theme in original SmartMonitor software
+# then copy the generated img.dat:
+copy "C:\SmartMonitorV4\img.dat" "D:\Desktop\Display\themes\Anime.dat"
+copy "C:\SmartMonitorV4\img.dat" "D:\Desktop\Display\themes\ROG.dat"
+# etc. for each theme
+```
+
+### Transfer rate
+~27 KB/s (~35 seconds per theme) over USB Full Speed HID.
+
+---
+
 ## Notes on Theme Compatibility
 
 Field rendering depends on the active display theme. The field map above was confirmed using the **Anime** theme. If you switch to a different theme, fields `0x0b`, `0x0d`, `0x0f`, `0x10` may become visible — they hold disk-used, disk-available, and RAM-available values respectively.
