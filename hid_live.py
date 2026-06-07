@@ -28,7 +28,6 @@ import hid
 import time
 import psutil
 import subprocess
-import sys
 import argparse
 
 VID = 0x0483
@@ -143,8 +142,8 @@ class MetricsCollector:
         disk_usage_pct = int(disk.percent)
 
         net = psutil.net_io_counters()
-        upload_kbps   = int((net.bytes_sent - self._prev_net.bytes_sent) / elapsed / 1024)
-        download_kbps = int((net.bytes_recv - self._prev_net.bytes_recv) / elapsed / 1024)
+        upload_kbps   = max(0, int((net.bytes_sent - self._prev_net.bytes_sent) / elapsed / 1024))
+        download_kbps = max(0, int((net.bytes_recv - self._prev_net.bytes_recv) / elapsed / 1024))
         self._prev_net = net
         self._prev_time = now
 
@@ -179,8 +178,12 @@ def open_device() -> hid.device:
     return d
 
 
-def send(dev: hid.device, pkt: bytes):
-    dev.write(b"\x00" + pkt)  # \x00 = no HID report ID prefix
+def send(dev: hid.device, pkt: bytes) -> bool:
+    try:
+        dev.write(b"\x00" + pkt)  # \x00 = no HID report ID prefix
+        return True
+    except OSError:
+        return False
 
 
 def main():
@@ -202,8 +205,8 @@ def main():
             t_start = time.monotonic()
             m = collector.collect()
 
-            send(dev, build_time_packet(args.brightness))
-            send(dev, build_metrics_packet(
+            ok = send(dev, build_time_packet(args.brightness))
+            ok = ok and send(dev, build_metrics_packet(
                 cpu_temp_c       = m["cpu_temp_c"],
                 cpu_mhz          = m["cpu_mhz"],
                 cpu_pct          = m["cpu_pct"],
@@ -221,6 +224,18 @@ def main():
                 net_download_kbps= m["net_download_kbps"],
                 sound_volume_pct = m["sound_volume_pct"],
             ))
+
+            if not ok:
+                print("\nDisplay disconnected. Reconnecting...", end="")
+                dev.close()
+                while True:
+                    time.sleep(2)
+                    try:
+                        dev = open_device()
+                        print(" OK")
+                        break
+                    except Exception:
+                        print(".", end="", flush=True)
 
             print("CPU=%d%% %dMHz TEMP=%dC | RAM=%dMB %d%% | DISK=%dGB %d%% | UP=%d DN=%d KB/s | VOL=%d%%" % (
                 m["cpu_pct"], m["cpu_mhz"], m["cpu_temp_c"],
