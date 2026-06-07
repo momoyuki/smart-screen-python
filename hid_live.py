@@ -29,6 +29,8 @@ import time
 import psutil
 import subprocess
 import argparse
+import wmi
+import pynvml
 
 VID = 0x0483
 PID = 0x0065
@@ -125,28 +127,68 @@ def _make_volume_reader():
 _volume_reader = _make_volume_reader()
 
 
+def _init_gpu():
+    """Init pynvml and return handle for GPU index 0, or None."""
+    try:
+        pynvml.nvmlInit()
+        return pynvml.nvmlDeviceGetHandleByIndex(0)
+    except Exception:
+        return None
+
+
+def _read_cpu_temp_wmi(wmi_conn) -> int:
+    """Read CPU temp from ACPI thermal zone. Returns °C or 0."""
+    try:
+        zones = wmi_conn.query(
+            "SELECT Temperature FROM Win32_PerfFormattedData_Counters_ThermalZoneInformation"
+        )
+        temps = [int(z.Temperature) - 273 for z in zones if int(z.Temperature) > 273]
+        return max(temps) if temps else 0
+    except Exception:
+        return 0
+
+
 class MetricsCollector:
     def __init__(self):
         self._disk_path = "C:\\"
         psutil.cpu_percent(interval=None)   # prime
         self._prev_net = psutil.net_io_counters()
         self._prev_time = time.monotonic()
+        self._wmi = wmi.WMI()
+        self._gpu = _init_gpu()
+
+    def _gpu_metrics(self) -> dict:
+        if self._gpu is None:
+            return {"gpu_temp_c": 0, "gpu_mhz": 0, "gpu_pct": 0,
+                    "gpu_mem_clock_mhz": 0, "gpu_mem_usage_mb": 0}
+        try:
+            util = pynvml.nvmlDeviceGetUtilizationRates(self._gpu)
+            mem  = pynvml.nvmlDeviceGetMemoryInfo(self._gpu)
+            return {
+                "gpu_temp_c":       pynvml.nvmlDeviceGetTemperature(self._gpu, pynvml.NVML_TEMPERATURE_GPU),
+                "gpu_mhz":          pynvml.nvmlDeviceGetClockInfo(self._gpu, pynvml.NVML_CLOCK_GRAPHICS),
+                "gpu_pct":          util.gpu,
+                "gpu_mem_clock_mhz":pynvml.nvmlDeviceGetClockInfo(self._gpu, pynvml.NVML_CLOCK_MEM),
+                "gpu_mem_usage_mb": int(mem.used // (1024 * 1024)),
+            }
+        except Exception:
+            return {"gpu_temp_c": 0, "gpu_mhz": 0, "gpu_pct": 0,
+                    "gpu_mem_clock_mhz": 0, "gpu_mem_usage_mb": 0}
 
     def collect(self) -> dict:
         now = time.monotonic()
         elapsed = max(now - self._prev_time, 0.001)
 
         cpu_pct = int(psutil.cpu_percent(interval=None))
-
         freq = psutil.cpu_freq()
         cpu_mhz = int(freq.current) if freq else 0
 
         mem = psutil.virtual_memory()
-        ram_used_mb  = mem.used  // (1024 * 1024)
+        ram_used_mb   = int(mem.used  // (1024 * 1024))
         ram_usage_pct = int(mem.percent)
 
         disk = psutil.disk_usage(self._disk_path)
-        disk_total_gb  = int(disk.total  // (1024 ** 3))
+        disk_total_gb  = int(disk.total // (1024 ** 3))
         disk_usage_pct = int(disk.percent)
 
         net = psutil.net_io_counters()
@@ -155,16 +197,13 @@ class MetricsCollector:
         self._prev_net = net
         self._prev_time = now
 
+        gpu = self._gpu_metrics()
+
         return {
             "cpu_pct":          cpu_pct,
             "cpu_mhz":          cpu_mhz,
-            "cpu_temp_c":       0,    # needs WMI / HWiNFO — placeholder
-            "cpu_fan_rpm":      0,    # needs WMI — placeholder
-            "gpu_temp_c":       0,    # needs AMD WMI — placeholder
-            "gpu_mhz":          0,    # needs AMD WMI — placeholder
-            "gpu_pct":          0,    # needs AMD WMI — placeholder
-            "gpu_mem_clock_mhz":0,    # needs AMD WMI — placeholder
-            "gpu_mem_usage_mb": 0,    # needs AMD WMI — placeholder
+            "cpu_temp_c":       _read_cpu_temp_wmi(self._wmi),
+            "cpu_fan_rpm":      0,   # not accessible on this laptop
             "ram_used_mb":      ram_used_mb,
             "ram_usage_pct":    ram_usage_pct,
             "disk_total_gb":    disk_total_gb,
@@ -172,6 +211,7 @@ class MetricsCollector:
             "net_upload_kbps":  min(upload_kbps, 0xFFFF),
             "net_download_kbps":min(download_kbps, 0xFFFF),
             "sound_volume_pct": _volume_reader(),
+            **gpu,
         }
 
 
