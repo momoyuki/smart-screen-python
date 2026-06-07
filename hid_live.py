@@ -26,6 +26,9 @@ Confirmed field mapping (hid_fieldmap.py sweep 2026-06-07):
 Usage: python hid_live.py [--brightness 0-100]
 """
 import hid
+import json
+import os
+import sys
 import time
 import psutil
 import subprocess
@@ -36,7 +39,34 @@ import pynvml
 
 VID = 0x0483
 PID = 0x0065
-INTERVAL = 1.0
+
+# ── Config ─────────────────────────────────────────────────────────────────────
+
+_CONFIG_DEFAULTS = {
+    "brightness": 47,
+    "interval":   1.0,
+    "disk_path":  "C:\\",
+    "gpu_index":  0,
+}
+
+def _config_path() -> str:
+    base = (os.path.dirname(sys.executable)
+            if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "config.json")
+
+def load_config() -> dict:
+    path = _config_path()
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            json.dump(_CONFIG_DEFAULTS, f, indent=2)
+        return dict(_CONFIG_DEFAULTS)
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return {**_CONFIG_DEFAULTS, **data}
+    except Exception:
+        return dict(_CONFIG_DEFAULTS)
 
 
 # ── Packet builders ────────────────────────────────────────────────────────────
@@ -126,10 +156,10 @@ def _make_volume_reader():
 _volume_reader = _make_volume_reader()
 
 
-def _init_gpu():
+def _init_gpu(index: int = 0):
     try:
         pynvml.nvmlInit()
-        return pynvml.nvmlDeviceGetHandleByIndex(0)
+        return pynvml.nvmlDeviceGetHandleByIndex(index)
     except Exception:
         return None
 
@@ -146,13 +176,13 @@ def _read_cpu_temp_wmi(wmi_conn) -> int:
 
 
 class MetricsCollector:
-    def __init__(self):
-        self._disk_path = "C:\\"
+    def __init__(self, disk_path: str = "C:\\", gpu_index: int = 0):
+        self._disk_path = disk_path
         psutil.cpu_percent(interval=None)
         self._prev_net = psutil.net_io_counters()
         self._prev_time = time.monotonic()
         self._wmi = wmi.WMI()
-        self._gpu = _init_gpu()
+        self._gpu = _init_gpu(gpu_index)
         try:
             disks = self._wmi.Win32_DiskDrive()
             self._disk_total_gb = max(int(d.Size) // (1024**3) for d in disks if d.Size)
@@ -257,11 +287,14 @@ def _build_tray_image():
 
 # ── HID worker loop ────────────────────────────────────────────────────────────
 
-def _run_loop(brightness: int, stop_event: threading.Event):
+def _run_loop(cfg: dict, stop_event: threading.Event):
     dev = None
+    brightness = cfg["brightness"]
+    interval   = cfg["interval"]
     try:
         dev = open_device()
-        collector = MetricsCollector()
+        collector = MetricsCollector(disk_path=cfg["disk_path"],
+                                     gpu_index=cfg["gpu_index"])
 
         while not stop_event.is_set():
             t_start = time.monotonic()
@@ -299,7 +332,7 @@ def _run_loop(brightness: int, stop_event: threading.Event):
                         pass
 
             elapsed = time.monotonic() - t_start
-            stop_event.wait(max(0, INTERVAL - elapsed))
+            stop_event.wait(max(0, interval - elapsed))
 
     except Exception:
         pass
@@ -312,8 +345,13 @@ def _run_loop(brightness: int, stop_event: threading.Event):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--brightness", type=int, default=47)
+    parser.add_argument("--brightness", type=int, default=None,
+                        help="Override brightness from config.json (0-100)")
     args = parser.parse_args()
+
+    cfg = load_config()
+    if args.brightness is not None:
+        cfg["brightness"] = args.brightness
 
     subprocess.run(["taskkill", "/F", "/IM", "3.5 Inch SmartMonitor.exe"],
                    capture_output=True)
@@ -322,7 +360,7 @@ def main():
 
     worker = threading.Thread(
         target=_run_loop,
-        args=(args.brightness, stop_event),
+        args=(cfg, stop_event),
         daemon=True,
     )
     worker.start()
@@ -335,15 +373,21 @@ def main():
             stop_event.set()
             icon.stop()
 
+        def on_edit_config(icon, item):
+            subprocess.Popen(["notepad.exe", _config_path()])
+
         tray = pystray.Icon(
             "DisplayMonitor",
             icon_img,
             "Display Monitor",
-            menu=pystray.Menu(pystray.MenuItem("Quit", on_quit)),
+            menu=pystray.Menu(
+                pystray.MenuItem("Edit Config", on_edit_config),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Quit", on_quit),
+            ),
         )
         tray.run()
     except ImportError:
-        # pystray not available — fall back to blocking in terminal
         try:
             worker.join()
         except KeyboardInterrupt:
