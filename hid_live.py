@@ -262,7 +262,7 @@ def send(dev: hid.device, pkt: bytes) -> bool:
     try:
         dev.write(b"\x00" + pkt)   # \x00 = no HID report ID prefix
         return True
-    except OSError:
+    except Exception:
         return False
 
 
@@ -309,8 +309,29 @@ def _run_loop(cfg: dict, stop_event: threading.Event):
         collector = MetricsCollector(disk_path=cfg["disk_path"],
                                      gpu_index=cfg["gpu_index"])
 
+        last_enum_check = time.monotonic()
+
         while not stop_event.is_set():
             t_start = time.monotonic()
+
+            # Periodic presence check — Windows HID writes can silently succeed after disconnect
+            if t_start - last_enum_check >= 5.0:
+                last_enum_check = t_start
+                if not hid.enumerate(VID, PID):
+                    ok = False
+                    dev.close()
+                    dev = None
+                    while not stop_event.is_set():
+                        stop_event.wait(2)
+                        try:
+                            dev = open_device()
+                            break
+                        except Exception:
+                            pass
+                    if dev is None:
+                        return
+                    last_enum_check = time.monotonic()
+
             m = collector.collect()
 
             ok = send(dev, build_time_packet(brightness))
